@@ -747,8 +747,7 @@ impl WriteEngineImpl {
       let sequence_progress = state
         .lock()
         .partition_state(key.topic.as_str(), key.virtual_partition_id)
-        .map(|partition_state| partition_state.seq_allocator.sequence_progress())
-        .unwrap_or_default();
+        .map_or_default(|partition_state| partition_state.seq_allocator.sequence_progress());
       match lease_store
         .release_lease(
           &key,
@@ -867,8 +866,7 @@ impl WriteEngineImpl {
             let sequence_progress = state
               .lock()
               .partition_state(key.topic.as_str(), key.virtual_partition_id)
-              .map(|partition_state| partition_state.seq_allocator.sequence_progress())
-              .unwrap_or_default();
+              .map_or_default(|partition_state| partition_state.seq_allocator.sequence_progress());
             match lease_store
               .heartbeat_lease(
                 key,

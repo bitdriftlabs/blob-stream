@@ -156,8 +156,7 @@ fn exhausted_throttle(
     .and_then(ProvideErrorMetadata::code);
   let reasons = source
     .as_service_error()
-    .map(query_throttling_reasons)
-    .unwrap_or_default();
+    .map_or_default(query_throttling_reasons);
   warn_every!(
     15.seconds(),
     "metadata(dynamo) Query throttle exhausted: topic={}, window_start={}, attempts={}, \
