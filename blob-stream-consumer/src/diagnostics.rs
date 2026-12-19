@@ -755,21 +755,17 @@ pub fn assignment_plan_snapshot(
     virtual_ids.push(assignment.virtual_partition_id);
     member_ids.insert(assignment.member_id.clone());
   }
-  let member_topology_by_id = plan
-    .member_topology
-    .as_ref()
-    .map(|members| {
-      members
-        .iter()
-        .filter_map(|member| {
-          member
-            .pod_id
-            .as_ref()
-            .map(|_| (member.member_id.clone(), member.clone()))
-        })
-        .collect::<BTreeMap<_, _>>()
-    })
-    .unwrap_or_default();
+  let member_topology_by_id = plan.member_topology.as_ref().map_or_default(|members| {
+    members
+      .iter()
+      .filter_map(|member| {
+        member
+          .pod_id
+          .as_ref()
+          .map(|_| (member.member_id.clone(), member.clone()))
+      })
+      .collect::<BTreeMap<_, _>>()
+  });
   let mut pod_loads = BTreeMap::new();
   for member in member_topology_by_id.values() {
     if let Some(pod_id) = &member.pod_id {
@@ -848,20 +844,18 @@ pub fn group_lease_observation(
   leases: Vec<ConsumerGroupLease>,
   logical_partition_count: u32,
 ) -> ConsumerGroupLeaseObservation {
-  let desired_owners = assignment_plan
-    .map(|plan| {
-      plan
-        .assignments
-        .iter()
-        .map(|assignment| {
-          (
-            assignment.virtual_partition_id,
-            assignment.member_id.clone(),
-          )
-        })
-        .collect::<HashMap<_, _>>()
-    })
-    .unwrap_or_default();
+  let desired_owners = assignment_plan.map_or_default(|plan| {
+    plan
+      .assignments
+      .iter()
+      .map(|assignment| {
+        (
+          assignment.virtual_partition_id,
+          assignment.member_id.clone(),
+        )
+      })
+      .collect::<HashMap<_, _>>()
+  });
   let mut partitions = leases
     .into_iter()
     .map(|lease| {

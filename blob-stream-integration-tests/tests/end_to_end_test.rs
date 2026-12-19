@@ -1532,7 +1532,7 @@ async fn consumer_restart_resume_from_committed_offsets() -> Result<()> {
         let id = String::from_utf8(record.record.payload.to_vec())
           .map_err(|error| anyhow!("consumer payload was not utf-8: {error}"))?;
         if phase1_expected.contains(&id) {
-          *replayed_phase1_counts.entry(id.clone()).or_insert(0_usize) += 1;
+          *replayed_phase1_counts.entry(id).or_insert(0_usize) += 1;
         } else if phase2_expected.contains(&id) {
           *phase2_delivery_counts.entry(id).or_insert(0_usize) += 1;
           phase2_max_offsets
@@ -7718,7 +7718,7 @@ async fn colocated_live_event_departure_moves_only_six_orphans() -> Result<()> {
         .create_consumer_with_inventory(&runtime, partitions.clone())
         .await?,
     );
-    diagnostics.push(consumer.diagnostics().unwrap().clone());
+    diagnostics.push(consumer.diagnostics().unwrap());
     let (stop_tx, stop_rx) = watch::channel(false);
     stop_txs.push(stop_tx);
     tasks.push(tokio::spawn(run_consumer_task(

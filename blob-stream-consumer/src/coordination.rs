@@ -458,10 +458,7 @@ impl ConsumerGroupCoordinatorImpl {
       } else {
         0
       };
-      let previous_assignment = current_plan
-        .as_ref()
-        .map(plan_assignment_map)
-        .unwrap_or_default();
+      let previous_assignment = current_plan.as_ref().map_or_default(plan_assignment_map);
       let assignment = member_topology.as_deref().map_or_else(
         || {
           cooperative_sticky_assignment(
@@ -788,10 +785,7 @@ impl ConsumerGroupCoordinator for ConsumerGroupCoordinatorImpl {
       }
       self.generation = plan.version;
     }
-    let desired_assignment = shared_plan
-      .as_ref()
-      .map(plan_assignment_map)
-      .unwrap_or_default();
+    let desired_assignment = shared_plan.as_ref().map_or_default(plan_assignment_map);
 
     // Retain revoking leases so their staged cursors can be committed before the consumer
     // acknowledges revocation. Current assignments are reported separately below.
