@@ -3,41 +3,49 @@
 mod tests;
 
 use anyhow::{Context, Result, ensure};
-use bd_log::otel::{LogConfig, OtelCollectorConfig};
+use bd_log::otel::LogConfig;
+use bd_log_otlp::OtelCollectorConfig;
 use bd_pgv::proto_validate;
 use blob_stream_proto::protos::blobstream::v1::config::{BrokerConfig, RuntimeConfig};
 use log::{debug, trace};
 use std::fs;
 use std::path::Path;
 
-pub fn broker_log_config(config: &BrokerConfig) -> Result<LogConfig> {
-  let mut log_config = LogConfig::default();
-  if let Some(hostname) = config.otlp_collector_hostname.as_ref() {
-    ensure!(
-      !hostname.trim().is_empty(),
-      "OTLP collector hostname must not be empty"
-    );
-    let mut otel =
-      OtelCollectorConfig::new("blob-stream-broker", format!("http://{hostname}:4317"));
-    if let Ok(pod_name) = hostname::get().and_then(|hostname| {
-      hostname
-        .into_string()
-        .map_err(|_| std::io::Error::other("invalid hostname"))
-    }) {
-      otel
-        .resource_attributes
-        .insert("k8s.pod.name".to_string(), pod_name);
-    }
-    if let Ok(cluster_name) = std::env::var("K8S_CLUSTER_NAME")
-      && !cluster_name.is_empty()
-    {
-      otel
-        .resource_attributes
-        .insert("k8s.cluster.name".to_string(), cluster_name);
-    }
-    log_config.otel = Some(otel);
+pub(crate) fn broker_otel_collector_config(
+  config: &BrokerConfig,
+) -> Result<Option<OtelCollectorConfig>> {
+  let Some(hostname) = config.otlp_collector_hostname.as_ref() else {
+    return Ok(None);
+  };
+  ensure!(
+    !hostname.trim().is_empty(),
+    "OTLP collector hostname must not be empty"
+  );
+  let mut otel = OtelCollectorConfig::new("blob-stream-broker", format!("http://{hostname}:4317"));
+  if let Ok(pod_name) = hostname::get().and_then(|hostname| {
+    hostname
+      .into_string()
+      .map_err(|_| std::io::Error::other("invalid hostname"))
+  }) {
+    otel
+      .resource_attributes
+      .insert("k8s.pod.name".to_string(), pod_name);
   }
-  Ok(log_config)
+  if let Ok(cluster_name) = std::env::var("K8S_CLUSTER_NAME")
+    && !cluster_name.is_empty()
+  {
+    otel
+      .resource_attributes
+      .insert("k8s.cluster.name".to_string(), cluster_name);
+  }
+  Ok(Some(otel))
+}
+
+pub fn broker_log_config(config: &BrokerConfig) -> Result<LogConfig> {
+  Ok(LogConfig {
+    otel: broker_otel_collector_config(config)?.map(OtelCollectorConfig::into_sink),
+    ..LogConfig::default()
+  })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

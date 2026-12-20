@@ -1,4 +1,4 @@
-use super::broker_log_config;
+use super::{broker_log_config, broker_otel_collector_config};
 use blob_stream_proto::protos::blobstream::v1::config::BrokerConfig;
 use std::time::Duration;
 
@@ -6,8 +6,10 @@ use std::time::Duration;
 fn broker_collector_is_optional_and_uses_standard_grpc_settings() {
   let mut config = BrokerConfig::default();
   assert!(broker_log_config(&config).unwrap().otel.is_none());
+  assert!(broker_otel_collector_config(&config).unwrap().is_none());
   config.otlp_collector_hostname = Some("collector.internal".into());
-  let otel = broker_log_config(&config).unwrap().otel.unwrap();
+  assert!(broker_log_config(&config).unwrap().otel.is_some());
+  let otel = broker_otel_collector_config(&config).unwrap().unwrap();
   assert_eq!(otel.endpoint, "http://collector.internal:4317");
   assert_eq!(otel.service_name, "blob-stream-broker");
   assert_eq!(otel.tracer_name, "blob-stream-broker");
