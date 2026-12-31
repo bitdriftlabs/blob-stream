@@ -24,5 +24,6 @@ pub mod config;
 pub mod grpc;
 pub mod metrics;
 pub mod read;
+pub mod service;
 pub mod storage;
 pub mod write;

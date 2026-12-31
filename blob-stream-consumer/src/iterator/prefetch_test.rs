@@ -42,6 +42,7 @@ use blob_stream_types::{
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
+use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll, Waker};
@@ -566,7 +567,7 @@ async fn capacity_command_before_waiter_registration_does_not_wait_for_fallback(
   }
   let hooks = CommandBeforeCapacityWaitHooks::new(&worker, tx);
   worker.lifecycle_hooks = Some(hooks.clone());
-  let mut run = Box::pin(worker.run());
+  let mut run = pin!(worker.run());
   let mut context = Context::from_waker(Waker::noop());
   assert!(matches!(run.as_mut().poll(&mut context), Poll::Pending));
   assert!(hooks.applied.load(Ordering::SeqCst));
@@ -587,7 +588,7 @@ async fn pending_capacity_command_before_waiter_registration_does_not_wait_for_f
   let mut bytes = 9;
   {
     let mut admission =
-      Box::pin(worker.admit_pending_batches(&mut pending, &mut records, &mut bytes, 8));
+      pin!(worker.admit_pending_batches(&mut pending, &mut records, &mut bytes, 8));
     let mut context = Context::from_waker(Waker::noop());
     assert_eq!(admission.as_mut().poll(&mut context), Poll::Ready(true));
   }

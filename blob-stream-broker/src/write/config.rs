@@ -469,18 +469,11 @@ impl<'a> RuntimeWriteEngineBuilder<'a> {
       .as_ref()
       .context("runtime config missing metadata_store config")?;
 
-    let lease_store = build_producer_partition_lease_store(
-      metadata_store_config,
-      dynamo_capacity_metrics.clone(),
-      feature_flags.clone(),
-    )
-    .await?;
-    let consumer_lease_store = build_consumer_group_lease_store(
-      metadata_store_config,
-      dynamo_capacity_metrics,
-      feature_flags.clone(),
-    )
-    .await?;
+    let lease_store =
+      build_producer_partition_lease_store(metadata_store_config, dynamo_capacity_metrics.clone())
+        .await?;
+    let consumer_lease_store =
+      build_consumer_group_lease_store(metadata_store_config, dynamo_capacity_metrics).await?;
     let topics_count = topics.len();
     let holder_id_for_log = holder_id.clone();
     let writer_id = write_config.writer_id;
@@ -539,7 +532,6 @@ pub async fn build_runtime_metadata_store(
 async fn build_producer_partition_lease_store(
   config: &MetadataStoreConfig,
   capacity_metrics: DynamoCapacityMetrics,
-  feature_flags: Option<FeatureFlagsWatch>,
 ) -> Result<Arc<dyn ProducerPartitionLeaseStore>> {
   if config.has_in_memory() {
     debug!("using in-memory producer partition lease store backend");
@@ -564,7 +556,6 @@ async fn build_producer_partition_lease_store(
         table_name,
         ttl_buffer,
         Some(capacity_metrics),
-        feature_flags,
       ));
     return Ok(store);
   }
@@ -575,7 +566,6 @@ async fn build_producer_partition_lease_store(
 async fn build_consumer_group_lease_store(
   config: &MetadataStoreConfig,
   capacity_metrics: DynamoCapacityMetrics,
-  feature_flags: Option<FeatureFlagsWatch>,
 ) -> Result<Option<Arc<dyn ConsumerGroupLeaseStore>>> {
   if config.has_in_memory() {
     return Ok(None);
@@ -595,7 +585,6 @@ async fn build_consumer_group_lease_store(
       table_name,
       ttl_buffer,
       Some(capacity_metrics),
-      feature_flags,
     ));
     return Ok(Some(store));
   }

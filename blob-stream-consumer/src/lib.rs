@@ -12,11 +12,14 @@
 //! use blob_stream_consumer::iterator::{ConsumerIterator, NextResult};
 //! use blob_stream_proto::protos::blobstream::v1::config::{
 //!   BlobStoreConfig,
+//!   BrokerDiscoveryConfig,
+//!   BrokerNode,
 //!   ConsumerGroupConfig,
 //!   ConsumerIteratorBootstrapConfig,
 //!   ConsumerReadConfig,
 //!   ConsumerRuntimeConfig,
 //!   MetadataStoreConfig,
+//!   StaticBrokerDiscoveryConfig,
 //!   TopicConfig,
 //!   blob_store_config,
 //!   metadata_store_config,
@@ -29,7 +32,6 @@
 //!   let mut runtime = ConsumerRuntimeConfig::new();
 //!   let mut read = ConsumerReadConfig::new();
 //!   read.topic = "telemetry".into();
-//!   read.window_size = Duration::seconds(300).into_proto();
 //!
 //!   let mut group = ConsumerGroupConfig::new();
 //!   group.topic = "telemetry".into();
@@ -55,15 +57,25 @@
 //!   let mut in_memory_metadata = MetadataStoreConfig::new();
 //!   in_memory_metadata.backend = Some(metadata_store_config::Backend::InMemory(Default::default()));
 //!
+//!   let mut broker = BrokerNode::new();
+//!   broker.node_id = "broker-a".into();
+//!   broker.address = "127.0.0.1:8080".into();
+//!   let mut static_discovery = StaticBrokerDiscoveryConfig::new();
+//!   static_discovery.nodes.push(broker);
+//!   let mut discovery = BrokerDiscoveryConfig::new();
+//!   discovery.set_static(static_discovery);
+//!
 //!   let mut bootstrap = ConsumerIteratorBootstrapConfig::new();
 //!   bootstrap.runtime = Some(runtime).into();
 //!   bootstrap.topic = Some(topic).into();
 //!   bootstrap.blob_store = Some(in_memory_blob).into();
 //!   bootstrap.metadata_store = Some(in_memory_metadata).into();
+//!   bootstrap.broker_discovery = Some(discovery).into();
 //!
 //!   let metrics_scope = Collector::default().scope("blob_stream_consumer_docs");
 //!   let mut iter =
-//!     ConsumerConfigFactory::build_iterator_from_proto_config(bootstrap, metrics_scope).await?;
+//!     ConsumerConfigFactory::build_iterator_from_proto_config(bootstrap, metrics_scope, None)
+//!       .await?;
 //!   iter.start()?;
 //!
 //!   match iter.next().await? {

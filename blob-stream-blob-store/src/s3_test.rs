@@ -2,17 +2,14 @@ use super::{S3BlobStore, read_content_length_body};
 use crate::{BlobKey, BlobStore, BlobStoreError, ByteRange};
 use aws_sdk_s3::config::{Credentials, Region};
 use bd_log::test::TraceCapture;
-use bd_runtime_config::loader::Loader;
-use bd_test_helpers_core::feature_flags::{DefaultFeatureFlags, FakeLoader};
-use blob_stream_runtime_config::AWS_S3_TRACE_SAMPLE_RATE;
 use bytes::Bytes;
-use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex};
 use tokio::net::TcpListener;
+use tracing::Instrument as _;
 
 #[tokio::test]
 async fn aws_tracing_s3_preserves_support_ids_and_final_outcomes() {
-  for sampled in [false, true] {
+  for traced in [false, true] {
     for scenario in [
       "put",
       "range",
@@ -62,42 +59,43 @@ async fn aws_tracing_s3_preserves_support_ids_and_final_outcomes() {
           .behavior_version_latest()
           .build(),
       );
-      let flags = FakeLoader::new(Arc::new(
-        DefaultFeatureFlags::default().with_bool_flag(AWS_S3_TRACE_SAMPLE_RATE, sampled),
-      ));
-      let store = S3BlobStore::new(client, "bucket", Some(flags.snapshot_watch()));
+      let store = S3BlobStore::new(client, "bucket");
       let capture = TraceCapture::new();
+      let parent = if traced {
+        capture.in_scope(|| bd_log::otel_info_span!("caller"))
+      } else {
+        tracing::Span::none()
+      };
       let key = BlobKey::from("key");
       let result = capture
-        .scope(async {
-          match scenario {
-            "put" => store
-              .put(&key, Bytes::from_static(b"data"))
-              .await
-              .map(|()| Bytes::new())
-              .map_err(|source| BlobStoreError::Read {
-                key: "key".to_string(),
-                source,
-              }),
-            "admission" | "rejected" => {
-              store
-                .get_with_cache_admission(&key, &move |_| scenario != "rejected")
+        .scope(
+          async {
+            match scenario {
+              "put" => store
+                .put(&key, Bytes::from_static(b"data"))
                 .await
-            },
-            _ => store.get_range(&key, ByteRange { start: 0, end: 4 }).await,
+                .map(|()| Bytes::new())
+                .map_err(|source| BlobStoreError::Read {
+                  key: "key".to_string(),
+                  source,
+                }),
+              "admission" | "rejected" => {
+                store
+                  .get_with_cache_admission(&key, &move |_| scenario != "rejected")
+                  .await
+              },
+              _ => store.get_range(&key, ByteRange { start: 0, end: 4 }).await,
+            }
           }
-        })
+          .instrument(parent),
+        )
         .await;
       server.await.unwrap();
       let unexpected = matches!(scenario, "failure" | "short");
       let expected = matches!(scenario, "missing" | "rejected");
       assert_eq!(result.is_err(), unexpected || expected, "{scenario}");
       let spans = capture.finish();
-      assert_eq!(
-        spans.len(),
-        if sampled || unexpected { 2 } else { 0 },
-        "{scenario}"
-      );
+      assert_eq!(spans.len(), if traced { 3 } else { 0 }, "{scenario}");
       for span in &spans {
         assert_eq!(span.dropped_attributes_count, 0);
       }

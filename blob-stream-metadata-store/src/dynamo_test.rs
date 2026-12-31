@@ -33,7 +33,6 @@ use bd_runtime_config::loader::Loader;
 use bd_test_helpers_core::feature_flags::{DefaultFeatureFlags, FakeLoader};
 use blob_stream_blob_store::BlobKey;
 use blob_stream_proto::protos::blobstream::v1::metadata::SegmentMetadataV1;
-use blob_stream_runtime_config::AWS_DYNAMODB_TRACE_SAMPLE_RATE;
 use blob_stream_types::{
   BatchMetadata,
   Compression,
@@ -59,161 +58,126 @@ const TTL_ATTRIBUTE_NAME: &str = "ttl_epoch_seconds";
 #[tokio::test]
 async fn aws_tracing_dynamo_preserves_page_ids_and_final_results() {
   for traced_parent in [false, true] {
-    for sampled in [false, true] {
-      for failed in [false, true] {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move {
-          let responses = if failed {
-            vec![(
-              "400 Bad Request",
-              r#"{"__type":"ResourceNotFoundException","message":"missing"}"#,
-            )]
-          } else {
-            vec![
-              (
-                "500 Internal Server Error",
-                r#"{"__type":"InternalServerError","message":"retry"}"#,
-              ),
-              (
-                "200 OK",
-                r#"{"Items":[],"Count":0,"ScannedCount":0,"LastEvaluatedKey":{"pk":{"S":"topic#0"},"sk":{"S":"1"}}}"#,
-              ),
-              ("200 OK", r#"{"Items":[],"Count":0,"ScannedCount":0}"#),
-            ]
-          };
-          for (index, (status, body)) in responses.into_iter().enumerate() {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut request = Vec::new();
-            while !request.windows(4).any(|part| part == b"\r\n\r\n") {
-              let mut buffer = [0; 8192];
-              let read = socket.read(&mut buffer).await.unwrap();
-              assert_ne!(read, 0);
-              request.extend_from_slice(&buffer[.. read]);
-            }
-            let response = format!(
-              "HTTP/1.1 {status}\r\ncontent-type: application/x-amz-json-1.0\r\nx-amzn-requestid: \
-               request-{index}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-              body.len()
-            );
-            socket.write_all(response.as_bytes()).await.unwrap();
-          }
-        });
-        let client = Client::from_conf(
-          aws_sdk_dynamodb::Config::builder()
-            .region(Region::new("us-east-1"))
-            .credentials_provider(Credentials::new("test", "test", None, None, "test"))
-            .endpoint_url(format!("http://{address}"))
-            .behavior_version_latest()
-            .build(),
-        );
-        let loader = FakeLoader::new(Arc::new(
-          DefaultFeatureFlags::default().with_bool_flag(AWS_DYNAMODB_TRACE_SAMPLE_RATE, sampled),
-        ));
-        let store =
-          DynamoMetadataStore::new_read_only(client, "metadata", Some(loader.snapshot_watch()));
-        let capture = TraceCapture::new();
-        let parent = if traced_parent {
-          capture.in_scope(|| bd_log::otel_info_span!("handoff"))
+    for failed in [false, true] {
+      let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+      let address = listener.local_addr().unwrap();
+      let server = tokio::spawn(async move {
+        let responses = if failed {
+          vec![(
+            "400 Bad Request",
+            r#"{"__type":"ResourceNotFoundException","message":"missing"}"#,
+          )]
         } else {
-          tracing::Span::none()
+          vec![
+            (
+              "500 Internal Server Error",
+              r#"{"__type":"InternalServerError","message":"retry"}"#,
+            ),
+            (
+              "200 OK",
+              r#"{"Items":[],"Count":0,"ScannedCount":0,"LastEvaluatedKey":{"pk":{"S":"topic#0"},"sk":{"S":"1"}}}"#,
+            ),
+            ("200 OK", r#"{"Items":[],"Count":0,"ScannedCount":0}"#),
+          ]
         };
-        let result = capture
-          .scope(
-            store
-              .scan_window_from_snowflake(
-                &TopicWindowKey {
-                  topic: "topic".to_string(),
-                  window_start_unix_seconds: 0,
-                },
-                None,
-                MetadataReadConsistency::Strong,
-              )
-              .instrument(parent.clone()),
-          )
-          .await;
-        server.await.unwrap();
-        assert_eq!(result.is_err(), failed);
-        drop(parent);
-        let spans = capture.finish();
-        let requests = spans
-          .iter()
-          .filter(|span| span.name == "aws.dynamodb.request")
-          .collect::<Vec<_>>();
-        assert_eq!(
-          requests.len(),
-          if failed {
-            1
-          } else if sampled || traced_parent {
-            3
-          } else {
-            0
+        for (index, (status, body)) in responses.into_iter().enumerate() {
+          let (mut socket, _) = listener.accept().await.unwrap();
+          let mut request = Vec::new();
+          while !request.windows(4).any(|part| part == b"\r\n\r\n") {
+            let mut buffer = [0; 8192];
+            let read = socket.read(&mut buffer).await.unwrap();
+            assert_ne!(read, 0);
+            request.extend_from_slice(&buffer[.. read]);
           }
-        );
-        for span in &spans {
-          assert_eq!(span.dropped_attributes_count, 0);
-        }
-        for index in 0 .. requests.len() {
-          assert!(requests.iter().any(|span| {
-            span.attributes.iter().any(|attribute| {
-              attribute.key.as_str() == "aws.request_id"
-                && attribute.value.as_str() == format!("request-{index}")
-            })
-          }));
-        }
-        if traced_parent {
-          let root = spans
-            .iter()
-            .find(|span| span.name == "blob_stream.aws")
-            .unwrap();
-          let parent = spans.iter().find(|span| span.name == "handoff").unwrap();
-          assert_eq!(root.links.len(), 0);
-          assert_eq!(root.parent_span_id, parent.span_context.span_id());
-          assert_eq!(root.span_context.trace_id(), parent.span_context.trace_id());
-          assert_eq!(
-            root
-              .attributes
-              .iter()
-              .find(|attribute| attribute.key.as_str() == "aws.retention_reason")
-              .unwrap()
-              .value
-              .to_string(),
-            if failed { "error" } else { "parent" }
+          let response = format!(
+            "HTTP/1.1 {status}\r\ncontent-type: application/x-amz-json-1.0\r\nx-amzn-requestid: \
+             request-{index}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
           );
+          socket.write_all(response.as_bytes()).await.unwrap();
         }
-        if !failed && !sampled && !traced_parent {
-          assert_eq!(spans.len(), 0);
+      });
+      let client = Client::from_conf(
+        aws_sdk_dynamodb::Config::builder()
+          .region(Region::new("us-east-1"))
+          .credentials_provider(Credentials::new("test", "test", None, None, "test"))
+          .endpoint_url(format!("http://{address}"))
+          .behavior_version_latest()
+          .build(),
+      );
+      let store = DynamoMetadataStore::new_read_only(client, "metadata", None);
+      let capture = TraceCapture::new();
+      let parent = if traced_parent {
+        capture.in_scope(|| bd_log::otel_info_span!("handoff"))
+      } else {
+        tracing::Span::none()
+      };
+      let result = capture
+        .scope(
+          store
+            .scan_window_from_snowflake(
+              &TopicWindowKey {
+                topic: "topic".to_string(),
+                window_start_unix_seconds: 0,
+              },
+              None,
+              MetadataReadConsistency::Strong,
+            )
+            .instrument(parent.clone()),
+        )
+        .await;
+      server.await.unwrap();
+      assert_eq!(result.is_err(), failed);
+      drop(parent);
+      let spans = capture.finish();
+      let requests = spans
+        .iter()
+        .filter(|span| span.name == "aws.dynamodb.request")
+        .collect::<Vec<_>>();
+      assert_eq!(
+        requests.len(),
+        if traced_parent {
+          if failed { 1 } else { 3 }
+        } else {
+          0
         }
+      );
+      for span in &spans {
+        assert_eq!(span.dropped_attributes_count, 0);
+      }
+      for index in 0 .. requests.len() {
+        assert!(requests.iter().any(|span| {
+          span.attributes.iter().any(|attribute| {
+            attribute.key.as_str() == "aws.request_id"
+              && attribute.value.as_str() == format!("request-{index}")
+          })
+        }));
+      }
+      if traced_parent {
+        let root = spans
+          .iter()
+          .find(|span| span.name == "blob_stream.aws")
+          .unwrap();
+        let parent = spans.iter().find(|span| span.name == "handoff").unwrap();
+        assert_eq!(root.links.len(), 0);
+        assert_eq!(root.parent_span_id, parent.span_context.span_id());
+        assert_eq!(root.span_context.trace_id(), parent.span_context.trace_id());
+        assert_eq!(
+          root
+            .attributes
+            .iter()
+            .find(|attribute| attribute.key.as_str() == "aws.outcome")
+            .unwrap()
+            .value
+            .to_string(),
+          if failed { "failure" } else { "success" }
+        );
+      }
+      if !traced_parent {
+        assert_eq!(spans.len(), 0);
       }
     }
   }
-}
-
-#[tokio::test]
-async fn aws_tracing_dynamo_sampling_changes_without_rebuilding_store() {
-  let client = dynamo_client().await.unwrap();
-  let table_name = format!("trace_{}", Uuid::new_v4().simple());
-  create_segments_table(&client, &table_name).await.unwrap();
-  let loader = FakeLoader::new(Arc::new(DefaultFeatureFlags::default()));
-  let store = DynamoMetadataStore::new_read_only(client, table_name, Some(loader.snapshot_watch()));
-  let capture = TraceCapture::new();
-  let window = TopicWindowKey {
-    topic: "topic".to_string(),
-    window_start_unix_seconds: 0,
-  };
-  for sampled in [false, true, false] {
-    loader.update(Arc::new(
-      DefaultFeatureFlags::default().with_bool_flag(AWS_DYNAMODB_TRACE_SAMPLE_RATE, sampled),
-    ));
-    let previous = capture.spans().len();
-    capture
-      .scope(store.scan_window_from_snowflake(&window, None, MetadataReadConsistency::Strong))
-      .await
-      .unwrap();
-    assert_eq!(capture.spans().len() > previous, sampled);
-  }
-  let spans = capture.finish();
-  assert_eq!(spans.len(), 3);
 }
 
 #[tokio::test]

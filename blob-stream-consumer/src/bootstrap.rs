@@ -279,7 +279,7 @@ impl ConsumerIteratorImpl {
 
     let virtual_partitions = virtual_partitions_for_topic(&config.topic)?;
 
-    let blob_store = build_blob_store(&config.blob_store, feature_flags.clone()).await?;
+    let blob_store = build_blob_store(&config.blob_store).await?;
     let dynamo_capacity_metrics = DynamoCapacityMetrics::new(&metrics_scope.scope("dynamo"));
     let (metadata_store, lease_store, membership_store) = build_metadata_and_coordination_stores(
       &config.metadata_store,
@@ -357,10 +357,7 @@ fn virtual_partitions_for_topic(topic: &TopicConfig) -> Result<Vec<VirtualPartit
   Ok((0 .. total).collect())
 }
 
-async fn build_blob_store(
-  config: &BlobStoreConfig,
-  feature_flags: Option<FeatureFlagsWatch>,
-) -> Result<Arc<dyn BlobStore>> {
+async fn build_blob_store(config: &BlobStoreConfig) -> Result<Arc<dyn BlobStore>> {
   if config.has_in_memory() {
     let store: Arc<dyn BlobStore> = Arc::new(InMemoryBlobStore::new());
     return Ok(store);
@@ -390,7 +387,7 @@ async fn build_blob_store(
       aws_sdk_s3::Client::from_conf(conf)
     };
 
-    let store: Arc<dyn BlobStore> = Arc::new(S3BlobStore::new(client, bucket, feature_flags));
+    let store: Arc<dyn BlobStore> = Arc::new(S3BlobStore::new(client, bucket));
     return Ok(store);
   }
 
@@ -444,7 +441,6 @@ async fn build_metadata_and_coordination_stores(
       consumer_lease_table,
       consumer_lease_ttl_buffer,
       Some(capacity_metrics.clone()),
-      feature_flags.clone(),
     ));
     let membership_store: Arc<dyn ConsumerGroupMembershipStore> =
       Arc::new(DynamoConsumerGroupMembershipStore::new(
@@ -452,7 +448,6 @@ async fn build_metadata_and_coordination_stores(
         consumer_membership_table,
         membership_ttl_buffer,
         Some(capacity_metrics),
-        feature_flags,
       ));
     return Ok((metadata_store, lease_store, membership_store));
   }

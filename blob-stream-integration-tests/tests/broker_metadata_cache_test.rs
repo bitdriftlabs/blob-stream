@@ -48,7 +48,6 @@ use blob_stream_proto::protos::blobstream::v1::broker::{
   read_metadata_window_response,
 };
 use blob_stream_proto::protos::blobstream::v1::config::{BrokerConfig, RuntimeConfig, TopicConfig};
-use blob_stream_runtime_config::AWS_DYNAMODB_TRACE_SAMPLE_RATE;
 use blob_stream_types::{
   CommittedCursor,
   CommittedSourceCheckpoint,
@@ -62,6 +61,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use time::{Duration as TimeDuration, OffsetDateTime};
 use tokio::time::timeout;
+use tracing::Instrument as _;
 
 fn eventual_metadata_reads(visibility_delay: TimeDuration) -> EventualMetadataReadsConfig {
   EventualMetadataReadsConfig {
@@ -97,11 +97,13 @@ impl MetadataStore for CapturedMetadataStore {
   ) -> Result<Vec<SegmentMetadata>> {
     self
       .capture
-      .scope(
+      .scope(async {
         self
           .inner
-          .scan_window_from_snowflake(window, min_snowflake, consistency),
-      )
+          .scan_window_from_snowflake(window, min_snowflake, consistency)
+          .instrument(bd_log::otel_info_span!("test.metadata_read"))
+          .await
+      })
       .await
   }
 }
@@ -109,12 +111,9 @@ impl MetadataStore for CapturedMetadataStore {
 #[tokio::test]
 async fn aws_tracing_metadata_cache_hit_does_not_call_dynamo() -> Result<()> {
   let resources = IntegrationResources::create().await?;
-  let loader = FakeLoader::new(Arc::new(
-    DefaultFeatureFlags::default().with_bool_flag(AWS_DYNAMODB_TRACE_SAMPLE_RATE, true),
-  ));
   let capture = TraceCapture::new();
   let store = Arc::new(CapturedMetadataStore {
-    inner: resources.metadata_store_with_runtime_config(None, Some(loader.snapshot_watch())),
+    inner: resources.metadata_store(),
     capture: capture.handle(),
   });
   let clock = Arc::new(framework::ManualTimeProvider::new(

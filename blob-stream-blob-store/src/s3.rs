@@ -5,9 +5,7 @@ use aws_sdk_s3::error::{ProvideErrorMetadata, SdkError};
 use aws_sdk_s3::operation::get_object::GetObjectError;
 use aws_sdk_s3::operation::{RequestId, RequestIdExt};
 use aws_sdk_s3::primitives::ByteStream;
-use bd_runtime_config::feature_flags::FeatureFlagsWatch;
 use blob_stream_runtime_config::aws_tracing::{bounded_diagnostic, instrument_operation};
-use blob_stream_runtime_config::{AWS_S3_TRACE_SAMPLE_RATE, AwsTraceSampler};
 use bytes::Bytes;
 use log::{debug, trace};
 use serde_json::json;
@@ -28,20 +26,14 @@ mod tests;
 pub struct S3BlobStore {
   bucket: String,
   client: aws_sdk_s3::Client,
-  trace_sampler: AwsTraceSampler,
 }
 
 impl S3BlobStore {
   #[must_use]
-  pub fn new(
-    client: aws_sdk_s3::Client,
-    bucket: impl Into<String>,
-    feature_flags: Option<FeatureFlagsWatch>,
-  ) -> Self {
+  pub fn new(client: aws_sdk_s3::Client, bucket: impl Into<String>) -> Self {
     Self {
       bucket: bucket.into(),
       client,
-      trace_sampler: AwsTraceSampler::new(feature_flags),
     }
   }
 
@@ -58,8 +50,6 @@ impl S3BlobStore {
     Expected: Fn(&E) -> bool,
   {
     instrument_operation(
-      &self.trace_sampler,
-      AWS_S3_TRACE_SAMPLE_RATE,
       "S3",
       method,
       self
