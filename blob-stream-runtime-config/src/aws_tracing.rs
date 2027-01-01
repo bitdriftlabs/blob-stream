@@ -55,8 +55,8 @@ where
   macro_rules! operation_span {
     ($callsite:literal) => {
       bd_log::otel_info_span_if_parent!(
+        effective: "blob_stream.aws",
         $callsite,
-        otel.name = "blob_stream.aws",
         rpc.system = "aws-api",
         rpc.service = service,
         blob_stream.operation = operation,

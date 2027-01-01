@@ -5,6 +5,32 @@ use std::task::Poll;
 use tracing::Instrument as _;
 
 #[tokio::test]
+async fn parentless_aws_operation_keeps_its_exported_name_and_outcome() {
+  let capture = TraceCapture::builder().default_off_roots(true).build();
+  let result = capture
+    .scope(instrument_operation(
+      "S3",
+      "GetObject",
+      "region",
+      "bucket",
+      async { Err::<(), _>("failure") },
+      |_| false,
+    ))
+    .await;
+  assert_eq!(result, Err("failure"));
+  let spans = capture.finish();
+  assert_eq!(spans.len(), 1);
+  assert_eq!(spans[0].name, "blob_stream.aws");
+  assert_eq!(spans[0].parent_span_id.to_bytes(), [0; 8]);
+  assert!(
+    spans[0]
+      .attributes
+      .iter()
+      .any(|attr| { attr.key.as_str() == "aws.outcome" && attr.value.as_str() == "failure" })
+  );
+}
+
+#[tokio::test]
 async fn aws_operation_records_final_outcome_and_preserves_parentage() {
   for (result, expected_outcome) in [
     (Ok(7), "success"),
