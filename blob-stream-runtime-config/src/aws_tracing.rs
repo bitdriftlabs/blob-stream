@@ -1,9 +1,8 @@
-use crate::AwsTraceSampler;
-use bd_log::otel::instrument_on_error_or_sample;
 use std::cell::Cell;
 use std::fmt::Display;
 use std::future::Future;
 use tokio::task_local;
+use tracing::{Instrument as _, Span};
 
 task_local! {
   static AWS_OPERATION: OperationState;
@@ -31,10 +30,8 @@ pub fn next_request_index() -> u32 {
 }
 
 /// Trace the final store result, including response decoding and application retries.
-/// Nested helpers in the same service belong to the outer operation's retention decision.
+/// Nested helpers in the same service contribute to the outer operation.
 pub async fn instrument_operation<F, T, E, Expected>(
-  sampler: &AwsTraceSampler,
-  sample_flag: &str,
   service: &'static str,
   operation: &'static str,
   region: &str,
@@ -53,63 +50,79 @@ where
   {
     return future.await;
   }
-  let sampled = sampler.sample(sample_flag);
-  let span = bd_log::otel_span_on_error!(
-    "blob_stream.aws",
-    rpc.system = "aws-api",
-    rpc.service = service,
-    blob_stream.operation = operation,
-    aws.region = region,
-    aws.resource = resource,
-    aws.outcome = tracing::field::Empty,
-    aws.retention_reason = tracing::field::Empty,
-    aws.details_json = tracing::field::Empty,
-  );
-  let has_parent = span.has_ambient_parent();
-  let completion = span.clone();
-  let future = async move {
-    let result = future.await;
-    let expected_error = result.as_ref().err().is_some_and(expected);
-    let is_expected = expected_error
-      || AWS_OPERATION
-        .try_with(|state| state.expected.get())
-        .unwrap_or(false);
-    let failed = result.is_err() && !expected_error;
-    completion.record(
-      "aws.outcome",
-      if failed {
-        "failure"
-      } else if is_expected {
-        "expected"
-      } else {
-        "success"
-      },
-    );
-    completion.record(
-      "aws.retention_reason",
-      if failed {
-        "error"
-      } else if has_parent {
-        "parent"
-      } else if sampled {
-        "sample"
-      } else {
-        "none"
-      },
-    );
-    match result {
-      Err(error) if failed => Err(error),
-      other => Ok(other),
-    }
+  // Separate selectors let workflows independently head sample the two services. Keep the
+  // existing exported name for trace queries.
+  macro_rules! operation_span {
+    ($callsite:literal) => {
+      bd_log::otel_info_span_if_parent!(
+        effective: "blob_stream.aws",
+        $callsite,
+        rpc.system = "aws-api",
+        rpc.service = service,
+        blob_stream.operation = operation,
+        aws.region = region,
+        aws.resource = resource,
+        aws.outcome = tracing::field::Empty,
+        otel.status_code = tracing::field::Empty,
+        otel.status_description = tracing::field::Empty,
+        aws.details_json = tracing::field::Empty,
+      )
+    };
+  }
+  let span = if service == "S3" {
+    operation_span!("blob_stream.aws.s3")
+  } else {
+    operation_span!("blob_stream.aws.dynamodb")
   };
   let state = OperationState {
     service,
     expected: Cell::new(false),
     requests: Cell::new(0),
   };
-  instrument_on_error_or_sample(AWS_OPERATION.scope(state, future), span, sampled)
+  // Workflows can select a terminal result without treating retries or expected AWS
+  // responses as operation failures. A cancelled operation still closes its span.
+  let mut completion = Completion {
+    span: span.clone(),
+    outcome: "cancelled",
+  };
+  AWS_OPERATION
+    .scope(state, async {
+      let result = future.await;
+      let expected_error = result.as_ref().err().is_some_and(expected);
+      if let Err(error) = &result
+        && !expected_error
+      {
+        completion.outcome = "failure";
+        if !span.is_disabled() {
+          span.record("otel.status_code", "ERROR");
+          span.record(
+            "otel.status_description",
+            error.to_string().chars().take(1024).collect::<String>(),
+          );
+        }
+      } else {
+        completion.outcome = if expected_error || AWS_OPERATION.with(|state| state.expected.get()) {
+          "expected"
+        } else {
+          "success"
+        };
+        span.record("otel.status_code", "OK");
+      }
+      result
+    })
+    .instrument(span.clone())
     .await
-    .and_then(std::convert::identity)
+}
+
+struct Completion {
+  span: Span,
+  outcome: &'static str,
+}
+
+impl Drop for Completion {
+  fn drop(&mut self) {
+    self.span.record("aws.outcome", self.outcome);
+  }
 }
 
 /// Bound an individual diagnostic string without emitting a misleading partial support ID.

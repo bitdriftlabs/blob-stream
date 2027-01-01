@@ -17,6 +17,10 @@ impl BrokerMetrics {
     Self::default()
   }
 
+  pub(crate) fn collector(&self) -> &Collector {
+    &self.collector
+  }
+
   #[must_use]
   pub fn scope(&self) -> Scope {
     trace!("creating broker metrics scope");

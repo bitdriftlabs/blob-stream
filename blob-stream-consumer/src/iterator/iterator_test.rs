@@ -119,6 +119,7 @@ use protobuf::Message;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::num::NonZeroUsize;
+use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::task::{Context, Poll, Waker};
@@ -1563,7 +1564,7 @@ async fn revocation_poll_preserves_queued_records_and_cancellation_safety() {
   let (mut iterator, stats) =
     bulk_delivery_iterator(vec![bulk_delivery_batch(7, 1, 1, &[2, 2])]).await;
   {
-    let mut waiting = Box::pin(iterator.next_revocation());
+    let mut waiting = pin!(iterator.next_revocation());
     assert!(
       waiting
         .as_mut()
@@ -1665,7 +1666,7 @@ async fn bulk_delivery_revocation_fences_queued_records_and_preserves_inflight_p
   assert_eq!(revoked.partitions(), vec![7]);
   revoked.complete().await;
   completion_rx.await.unwrap();
-  let mut next = Box::pin(iterator.next_batch(NonZeroUsize::MIN, max_bytes));
+  let mut next = pin!(iterator.next_batch(NonZeroUsize::MIN, max_bytes));
   assert!(
     next
       .as_mut()

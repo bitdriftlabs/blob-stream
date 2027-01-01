@@ -39,3 +39,4 @@ tokio.workspace                   = true
 
 [dev-dependencies]
 bd-test-helpers-core.workspace = true
+tokio                          = { workspace = true, features = ["test-util"] }

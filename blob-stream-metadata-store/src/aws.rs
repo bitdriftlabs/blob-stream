@@ -35,8 +35,6 @@ use tracing::Instrument as _;
 macro_rules! trace_dynamo_operation {
   ($store:expr, $operation:literal, $future:expr $(, $expected:expr)?) => {
     blob_stream_runtime_config::aws_tracing::instrument_operation(
-      &$store.trace_sampler,
-      blob_stream_runtime_config::AWS_DYNAMODB_TRACE_SAMPLE_RATE,
       "DynamoDB",
       $operation,
       $store.client.config().region().map_or("", |region| region.as_ref()),
@@ -245,7 +243,6 @@ pub fn build_dynamo_consumer_group_lease_store(
     table_name,
     ttl_buffer,
     capacity_metrics,
-    None,
   ))
 }
 

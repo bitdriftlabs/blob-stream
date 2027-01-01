@@ -29,8 +29,6 @@ use aws_sdk_dynamodb::types::{
   TransactWriteItem,
   Update,
 };
-use bd_runtime_config::feature_flags::FeatureFlagsWatch;
-use blob_stream_runtime_config::AwsTraceSampler;
 use blob_stream_runtime_config::aws_tracing::mark_expected_outcome;
 use blob_stream_types::unix_millis_from_offset_datetime;
 use log::trace;
@@ -83,7 +81,6 @@ pub struct DynamoConsumerGroupMembershipStore {
   table_name: String,
   ttl_buffer: Duration,
   capacity_metrics: Option<DynamoCapacityMetrics>,
-  trace_sampler: AwsTraceSampler,
 }
 
 impl DynamoConsumerGroupMembershipStore {
@@ -93,14 +90,12 @@ impl DynamoConsumerGroupMembershipStore {
     table_name: impl Into<String>,
     ttl_buffer: Duration,
     capacity_metrics: Option<DynamoCapacityMetrics>,
-    feature_flags: Option<FeatureFlagsWatch>,
   ) -> Self {
     Self {
       client,
       table_name: table_name.into(),
       ttl_buffer,
       capacity_metrics,
-      trace_sampler: AwsTraceSampler::new(feature_flags),
     }
   }
 

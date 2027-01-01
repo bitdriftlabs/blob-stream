@@ -23,6 +23,7 @@
 //! };
 //! use blob_stream_proto::protos::blobstream::v1::config::StaticBrokerDiscoveryConfig;
 //! use blob_stream_types::ToProtoDuration;
+//! use bytes::Bytes;
 //! use time::Duration;
 //!
 //! #[tokio::main]
@@ -65,9 +66,9 @@
 //!
 //!   let mut results = producer
 //!     .produce(vec![ProducerRecord::new(
-//!       "telemetry",
+//!       "telemetry".into(),
 //!       b"device-123".to_vec(),
-//!       b"payload".to_vec(),
+//!       Bytes::from_static(b"payload"),
 //!       1_700_000_000_000,
 //!     )])
 //!     .await;

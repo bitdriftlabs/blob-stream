@@ -43,7 +43,6 @@ use aws_sdk_dynamodb::{Client, Config};
 use bd_backoff::{ExponentialBackoffBuilder, Finite, InfiniteBackoff as _, SystemClock};
 use bd_log_util::warn_every;
 use bd_runtime_config::feature_flags::{FeatureFlags, FeatureFlagsWatch, WatchedFeatureFlags};
-use blob_stream_runtime_config::AwsTraceSampler;
 use blob_stream_runtime_config::aws_tracing::bounded_diagnostic;
 use blob_stream_types::{SnowflakeId, TopicWindowKey, offset_datetime_from_unix_seconds};
 use bytes::Bytes;
@@ -305,7 +304,6 @@ pub struct DynamoMetadataStore {
   ttl_buffer: Duration,
   capacity_metrics: Option<DynamoCapacityMetrics>,
   watched_query_policy: Arc<Mutex<WatchedFeatureFlags<QueryRetryPolicy>>>,
-  trace_sampler: AwsTraceSampler,
 }
 
 impl DynamoMetadataStore {
@@ -344,7 +342,6 @@ impl DynamoMetadataStore {
       topic_retention,
       ttl_buffer,
       capacity_metrics,
-      trace_sampler: AwsTraceSampler::new(feature_flags.clone()),
       watched_query_policy: Arc::new(Mutex::new(WatchedFeatureFlags::new(
         feature_flags,
         Arc::new(QueryRetryPolicy::default()),
